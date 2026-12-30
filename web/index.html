@@ -2,45 +2,166 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no,interactive-widget=resizes-content">
+<meta name="theme-color" content="#070910">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>LUMEN-8 · an 8-bit fantasy console in WebAssembly</title>
-<meta name="description" content="LUMEN-8 — a complete 8-bit fantasy console, assembler and IDE written in Rust and compiled to WebAssembly. No framework, no DOM, one canvas.">
+<meta name="description" content="LUMEN-8 — a complete 8-bit fantasy console, assembler and IDE written in Rust and compiled to WebAssembly. No framework, no DOM, one canvas. Playable on desktop and touch screens.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0e17'/%3E%3Cpath d='M8 3l5 5-5 5-5-5z' fill='%23ffb454'/%3E%3C/svg%3E">
 <style>
   :root { color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
+  html { overscroll-behavior: none; }
   body {
     background: radial-gradient(1200px 700px at 50% 38%, #121829 0%, #070910 70%);
     color: #8b93a7;
     font: 12px/1.5 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 10px; padding: 12px; box-sizing: border-box; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center;
+    gap: 8px; padding: 12px; box-sizing: border-box; overflow: hidden;
+    height: 100vh; height: 100dvh;
     -webkit-user-select: none; user-select: none;
+    overscroll-behavior: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  #stage {
+    position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
   #shell {
     position: relative; line-height: 0; border-radius: 10px; overflow: hidden;
     box-shadow: 0 0 0 1px #1d2438, 0 24px 70px -12px rgba(0,0,0,.85), 0 0 90px -30px #ffb45433;
     background: #0b0e17;
+    transform-origin: 50% 50%; will-change: transform;
   }
-  #screen { display: block; width: 768px; height: 480px; cursor: default; touch-action: none; }
+  #screen { display: block; width: 768px; height: 480px; cursor: default; touch-action: none; outline: none; }
   #screen.pix { image-rendering: pixelated; }
   #boot {
     position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
     align-items: center; justify-content: center; letter-spacing: .22em; color: #ffb454;
     font-size: 15px; line-height: 1.4; background: #0b0e17;
   }
-  #boot small { color: #5c647a; font-size: 11px; letter-spacing: .12em; }
-  footer { letter-spacing: .04em; text-align: center; }
+  #boot small { color: #5c647a; font-size: 11px; letter-spacing: .12em; max-width: 90%; text-align: center; }
+  footer { letter-spacing: .04em; text-align: center; flex: none; }
   footer a { color: #c7cde0; text-decoration: none; border-bottom: 1px dotted #3a4258; }
   footer a:hover { color: #ffb454; border-color: #ffb454; }
   footer b { color: #ffb454; font-weight: 600; letter-spacing: .18em; }
+
+  /* ---- touch layer: dormant until a coarse pointer or a real touch shows up ---- */
+  #bar, #pad, #zoom { display: none; }
+  body.touch #bar { display: flex; }
+  body.touch #zoom { display: flex; }
+  body.touch.playing #pad { display: flex; }
+  body.touch footer { display: none; }
+  body.touch { gap: 6px; padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
+
+  #bar { flex: none; width: 100%; max-width: 760px; gap: 6px; touch-action: manipulation; }
+  #bar button {
+    flex: 1 1 0; min-width: 0; height: 42px; padding: 0 2px; border-radius: 9px;
+    border: 1px solid #26304a; background: #141b2e; color: #c7cde0;
+    font: inherit; font-size: 11.5px; font-weight: 600; letter-spacing: .06em;
+    touch-action: manipulation; cursor: pointer;
+  }
+  #bar button:active { background: #ffb454; color: #0b0e17; border-color: #ffb454; }
+  #bar #kb.on { border-color: #ffb454; color: #ffb454; }
+
+  #zoom { position: absolute; top: 4px; right: 4px; flex-direction: column; gap: 6px; z-index: 5; }
+  #zoom button {
+    width: 40px; height: 40px; border-radius: 10px; border: 1px solid #26304a;
+    background: rgba(20,27,46,.86); color: #c7cde0; font: inherit; font-size: 16px; font-weight: 700;
+    touch-action: manipulation; cursor: pointer; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  }
+  #zoom #z-fit { font-size: 10px; letter-spacing: .04em; }
+  #zoom button:active { background: #ffb454; color: #0b0e17; border-color: #ffb454; }
+
+  #pad {
+    position: relative;
+    flex: none; width: 100%; max-width: 760px; align-items: center; justify-content: space-between;
+    gap: 8px; box-sizing: border-box; padding: 0 4px; touch-action: none;
+  }
+  #pad button {
+    touch-action: none; background: rgba(20,27,46,.9); border: 1px solid #2b3552; color: #c7cde0;
+    font: inherit; font-weight: 700; border-radius: 10px; cursor: pointer; padding: 0;
+  }
+  #pad button.press { background: #ffb454; color: #0b0e17; border-color: #ffb454; }
+  .dpad { display: grid; grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 36px); gap: 3px; flex: none; }
+  .dpad button { width: 36px; height: 36px; border-radius: 8px; font-size: 12px; }
+  .dpad .up    { grid-area: 1 / 2; }
+  .dpad .left  { grid-area: 2 / 1; }
+  .dpad .right { grid-area: 2 / 3; }
+  .dpad .down  { grid-area: 3 / 2; }
+  .mid { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .mid button { height: 26px; padding: 0 14px; border-radius: 13px; font-size: 9.5px; letter-spacing: .1em; }
+  .ab { display: flex; align-items: center; gap: 12px; flex: none; }
+  .ab .rnd { width: 54px; height: 54px; border-radius: 50%; font-size: 15px; }
+  .ab .a { transform: translateY(-16px); background: rgba(255,180,84,.16); border-color: #a9762f; color: #ffb454; }
+  .ab .b { background: rgba(224,80,93,.14); border-color: #7d3a42; color: #e0505d; }
+  .ab .a.press { background: #ffb454; color: #0b0e17; }
+  .ab .b.press { background: #e0505d; color: #0b0e17; }
+
+  /* invisible proxy that summons the on-screen keyboard; 16px stops iOS auto-zoom */
+  #ime {
+    position: fixed; left: 0; top: 0; width: 1px; height: 1px; margin: 0; padding: 0;
+    border: 0; outline: none; resize: none; opacity: 0; z-index: -1;
+    font-size: 16px; background: transparent; color: transparent; caret-color: transparent;
+    pointer-events: none;
+  }
+
+  @media (max-height: 480px) {
+    .dpad { grid-template-columns: repeat(3, 30px); grid-template-rows: repeat(3, 30px); gap: 2px; }
+    .dpad button { width: 30px; height: 30px; }
+    .ab .rnd { width: 44px; height: 44px; }
+    .ab .a { transform: translateY(-10px); }
+    .mid button { height: 22px; }
+    #bar button { height: 36px; }
+  }
+  @media (max-width: 360px) {
+    .mid button { padding: 0 9px; font-size: 9px; }
+    #bar button { font-size: 10.5px; letter-spacing: .02em; }
+  }
 </style>
 </head>
 <body>
-<div id="shell">
-  <canvas id="screen" width="768" height="480" tabindex="0" aria-label="LUMEN-8 fantasy console"></canvas>
-  <div id="boot">LUMEN-8<small>WAKING UP THE MACHINE…</small></div>
+<main id="stage">
+  <div id="shell">
+    <canvas id="screen" width="768" height="480" tabindex="0" aria-label="LUMEN-8 fantasy console"></canvas>
+    <div id="boot">LUMEN-8<small>WAKING UP THE MACHINE…</small></div>
+  </div>
+  <div id="zoom" aria-label="zoom controls">
+    <button type="button" id="z-in" aria-label="Zoom in">+</button>
+    <button type="button" id="z-out" aria-label="Zoom out">−</button>
+    <button type="button" id="z-fit" aria-label="Reset zoom">FIT</button>
+  </div>
+</main>
+
+<div id="bar" role="toolbar" aria-label="console controls">
+  <button type="button" id="kb" aria-label="Toggle on-screen keyboard">KB</button>
+  <button type="button" data-cmd="1">RUN</button>
+  <button type="button" data-cmd="2">STOP</button>
+  <button type="button" data-cmd="3">CARTS</button>
+  <button type="button" data-cmd="4">HELP</button>
+  <button type="button" data-cmd="5">SND</button>
 </div>
+
+<div id="pad" aria-label="gamepad">
+  <div class="dpad">
+    <button type="button" class="up"    data-k="3" aria-label="Up">▲</button>
+    <button type="button" class="left"  data-k="1" aria-label="Left">◀</button>
+    <button type="button" class="right" data-k="2" aria-label="Right">▶</button>
+    <button type="button" class="down"  data-k="4" aria-label="Down">▼</button>
+  </div>
+  <div class="mid">
+    <button type="button" data-k="33" aria-label="Select">SELECT</button>
+    <button type="button" data-k="5"  aria-label="Start">START</button>
+  </div>
+  <div class="ab">
+    <button type="button" class="rnd b" data-k="31" aria-label="B button">B</button>
+    <button type="button" class="rnd a" data-k="30" aria-label="A button">A</button>
+  </div>
+</div>
+
+<textarea id="ime" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1"></textarea>
+
 <footer>
   <b>LUMEN-8</b> · Rust → WebAssembly · no framework · one canvas · <a href="https://github.com/tiramission/lumen-8" target="_blank" rel="noopener">source</a>
 </footer>
@@ -48,8 +169,9 @@
 (async () => {
   'use strict';
   const W = 768, H = 480;
-  const cv = document.getElementById('screen');
-  const boot = document.getElementById('boot');
+  const $ = id => document.getElementById(id);
+  const cv = $('screen'), boot = $('boot'), stage = $('stage'), shell = $('shell');
+  const bar = $('bar'), pad = $('pad'), zoomBox = $('zoom'), ime = $('ime');
   const ctx = cv.getContext('2d', { alpha: false });
   const off = document.createElement('canvas'); off.width = W; off.height = H;
   const octx = off.getContext('2d', { alpha: false });
@@ -89,6 +211,64 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(() => {});
   }
 
+  // ---- touch detection + display scaling ----------------------------------
+  let isTouch = false;
+  function enableTouch() {
+    if (isTouch) return;
+    isTouch = true; document.body.classList.add('touch'); fit();
+  }
+  if (matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch')) enableTouch();
+  window.addEventListener('touchstart', enableTouch, { passive: true, once: true });
+
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    const r = stage.getBoundingClientRect();
+    const inset = isTouch ? 10 : 0;
+    const availW = Math.max(160, r.width - inset), availH = Math.max(120, r.height - inset);
+    const s = Math.min(availW / W, availH / H);
+    const cssW = Math.max(240, Math.floor(W * s)), cssH = Math.floor(cssW * H / W);
+    cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+    ctx.imageSmoothingEnabled = true;
+    const dev = cssW * dpr / W;
+    cv.classList.toggle('pix', Math.abs(dev - Math.round(dev)) < 0.02 && dev >= 1);
+  }
+  // While a soft keyboard covers part of the screen (iOS keeps the layout viewport intact),
+  // shrink the app box to the visual viewport so the console stays visible above the keys.
+  function syncViewport() {
+    const vv = window.visualViewport;
+    let h = '';
+    if (isTouch && vv && document.activeElement === ime && vv.height < window.innerHeight - 60) h = Math.round(vv.height) + 'px';
+    document.body.style.height = h;
+    fit();
+  }
+  window.addEventListener('resize', syncViewport);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+  }
+  fit();
+
+  // ---- zoom + pan on the shell (pinch, or the + / − / FIT buttons) --------
+  let zoom = 1, tx = 0, ty = 0;
+  function applyView() {
+    shell.style.transform = zoom === 1 && tx === 0 && ty === 0 ? '' : 'translate(' + tx + 'px,' + ty + 'px) scale(' + zoom + ')';
+  }
+  function clampPan() {
+    const maxX = (zoom - 1) * cv.clientWidth / 2, maxY = (zoom - 1) * cv.clientHeight / 2;
+    tx = Math.max(-maxX, Math.min(maxX, tx));
+    ty = Math.max(-maxY, Math.min(maxY, ty));
+  }
+  function zoomBy(f) {
+    zoom = Math.max(1, Math.min(4, zoom * f));
+    if (zoom === 1) { tx = 0; ty = 0; } else clampPan();
+    applyView();
+  }
+  $('z-in').addEventListener('click', () => zoomBy(1.35));
+  $('z-out').addEventListener('click', () => zoomBy(1 / 1.35));
+  $('z-fit').addEventListener('click', () => { zoom = 1; tx = 0; ty = 0; applyView(); });
+  for (const el of [bar, pad, zoomBox]) el.addEventListener('contextmenu', e => e.preventDefault());
+
   // ---- load the machine ---------------------------------------------------
   let ex;
   try {
@@ -108,21 +288,7 @@
   }
   const fb = () => new ImageData(new Uint8ClampedArray(ex.memory.buffer, ex.l8_fb(), W * H * 4), W, H);
 
-  // ---- display scaling ----------------------------------------------------
-  function fit() {
-    const dpr = window.devicePixelRatio || 1;
-    const availW = window.innerWidth - 24, availH = window.innerHeight - 56;
-    const s = Math.min(availW / W, availH / H);
-    const cssW = Math.max(320, Math.floor(W * s)), cssH = Math.floor(cssW * H / W);
-    cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
-    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
-    ctx.imageSmoothingEnabled = true;
-    const dev = cssW * dpr / W;
-    cv.classList.toggle('pix', Math.abs(dev - Math.round(dev)) < 0.02 && dev >= 1);
-  }
-  window.addEventListener('resize', fit); fit();
-
-  // ---- input --------------------------------------------------------------
+  // ---- input plumbing -----------------------------------------------------
   const NAMED = { ArrowLeft: 1, ArrowRight: 2, ArrowUp: 3, ArrowDown: 4, Enter: 5, Backspace: 6, Delete: 7,
     Tab: 8, Escape: 9, Home: 10, End: 11, PageUp: 12, PageDown: 13, F1: 14, F2: 15, F5: 16, F8: 17,
     ' ': 32, z: 30, x: 31, Shift: 33 };
@@ -133,15 +299,22 @@
     const r = cv.getBoundingClientRect();
     return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
   };
+  const press = (c, mods) => { if (!held.has(c)) { held.add(c); ex.l8_key(c, mods || 0, 1); } };
+  const release = (c, mods) => { if (held.has(c)) { held.delete(c); ex.l8_key(c, mods || 0, 0); } };
+  const tap = c => { ex.l8_key(c, 0, 1); ex.l8_key(c, 0, 0); };
+  function ctrlLetter(e) {
+    if (!(e.ctrlKey || e.metaKey) || !/^[a-z]$/i.test(e.key)) return false;
+    if (e.key.toLowerCase() !== 'v') e.preventDefault();
+    ex.l8_key(100 + e.key.toUpperCase().charCodeAt(0), modsOf(e), 1);
+    return true;
+  }
+
+  // physical keyboard (desktop)
   window.addEventListener('keydown', e => {
+    if (e.target === ime) return; // the soft-keyboard proxy handles its own keys
     audio();
-    const mods = modsOf(e), k = keyName(e);
-    if ((e.ctrlKey || e.metaKey) && /^[a-z]$/i.test(e.key)) {
-      if (!'v'.includes(e.key.toLowerCase())) e.preventDefault();
-      ex.l8_key(100 + e.key.toUpperCase().charCodeAt(0), mods, 1);
-      return;
-    }
-    const c = NAMED[k];
+    if (ctrlLetter(e)) return;
+    const mods = modsOf(e), k = keyName(e), c = NAMED[k];
     if (c !== undefined) {
       e.preventDefault();
       if (!held.has(c)) { held.add(c); ex.l8_key(c, mods, 1); }
@@ -152,10 +325,11 @@
     if (e.key.length === 1) ex.l8_char(e.key.codePointAt(0));
   });
   window.addEventListener('keyup', e => {
+    if (e.target === ime) return;
     const c = NAMED[keyName(e)];
-    if (c !== undefined) { held.delete(c); ex.l8_key(c, modsOf(e), 0); }
+    if (c !== undefined) release(c, modsOf(e));
   });
-  window.addEventListener('blur', () => { for (const c of held) ex.l8_key(c, 0, 0); held.clear(); });
+  window.addEventListener('blur', () => { for (const c of [...held]) ex.l8_key(c, 0, 0); held.clear(); });
   window.addEventListener('paste', e => {
     const text = (e.clipboardData || window.clipboardData).getData('text/plain');
     if (!text) return;
@@ -164,15 +338,118 @@
     new Uint8Array(ex.memory.buffer, ex.l8_scratch(bytes.length), bytes.length).set(bytes);
     ex.l8_paste(bytes.length);
   });
+
+  // ---- soft-keyboard proxy (the on-screen keyboard talks to #ime) ---------
+  const putChar = ch => {
+    if (ch === '\n' || ch === '\r') tap(5);
+    else if (ch >= ' ') ex.l8_char(ch.codePointAt(0));
+  };
+  // preventDefault on pointerdown keeps focus on the proxy so the tap doesn't blur it before click runs
+  $('kb').addEventListener('pointerdown', e => e.preventDefault());
+  $('kb').addEventListener('click', () => {
+    audio();
+    if (document.activeElement === ime) ime.blur();
+    else { ime.value = ''; ime.focus(); }
+  });
+  ime.addEventListener('focus', () => { $('kb').classList.add('on'); syncViewport(); });
+  ime.addEventListener('blur', () => { $('kb').classList.remove('on'); syncViewport(); });
+  ime.addEventListener('keydown', e => {
+    if (ctrlLetter(e)) return;
+    const c = NAMED[keyName(e)];
+    if (c !== undefined) { e.preventDefault(); press(c, modsOf(e)); }
+  });
+  ime.addEventListener('keyup', e => {
+    const c = NAMED[keyName(e)];
+    if (c !== undefined) release(c, modsOf(e));
+  });
+  ime.addEventListener('beforeinput', e => {
+    const t = e.inputType;
+    if (t === 'insertText' || t === 'insertReplacementText') {
+      e.preventDefault();
+      for (const ch of (e.data || '')) putChar(ch);
+    } else if (t === 'deleteContentBackward') { e.preventDefault(); tap(6); }
+    else if (t === 'deleteContentForward') { e.preventDefault(); tap(7); }
+    else if (t === 'insertLineBreak' || t === 'insertParagraph') { e.preventDefault(); tap(5); }
+  });
+  // fallback for browsers that skip beforeinput (or committed IME compositions)
+  ime.addEventListener('input', () => {
+    if (!ime.value) return;
+    for (const ch of ime.value) putChar(ch);
+    ime.value = '';
+  });
+
+  // ---- touch toolbar ------------------------------------------------------
+  document.querySelectorAll('#bar button[data-cmd]').forEach(b => {
+    b.addEventListener('click', () => {
+      audio();
+      ime.blur();
+      ex.l8_cmd(Number(b.dataset.cmd));
+    });
+  });
+
+  // ---- touch gamepad (shown while a cartridge runs) -----------------------
+  document.querySelectorAll('#pad button[data-k]').forEach(b => {
+    const code = Number(b.dataset.k);
+    const down = e => {
+      e.preventDefault(); audio();
+      b.classList.add('press');
+      press(code, 0);
+      if (b.setPointerCapture && e.pointerId !== undefined) { try { b.setPointerCapture(e.pointerId); } catch (_) {} }
+    };
+    const up = () => { b.classList.remove('press'); release(code, 0); };
+    b.addEventListener('pointerdown', down);
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointercancel', up);
+    b.addEventListener('lostpointercapture', up);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  // ---- canvas pointer handling: mouse / pen / one-finger touch + pinch ----
+  const ptrs = new Map();
+  let pinch = null;
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('pointerdown', e => {
-    audio(); cv.focus();
-    if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
-    const [x, y] = pos(e); ex.l8_mouse_down(x, y, e.button === 2 ? 2 : 1);
+    audio(); cv.focus({ preventScroll: true });
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, down: false, btn: e.button === 2 ? 2 : 1 });
+    if (ptrs.size === 1) {
+      const p = ptrs.get(e.pointerId); p.down = true;
+      const [x, y] = pos(e); ex.l8_mouse_down(x, y, p.btn);
+    } else if (ptrs.size === 2) {
+      // second finger down: cancel whatever the first one was pressing, start a pinch
+      for (const p of ptrs.values()) if (p.down) {
+        p.down = false;
+        const [x, y] = pos({ clientX: p.x, clientY: p.y });
+        ex.l8_mouse_up(x, y, p.btn);
+      }
+      const [a, b] = [...ptrs.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, zoom, tx, ty };
+    }
   });
-  cv.addEventListener('pointermove', e => { const [x, y] = pos(e); ex.l8_mouse_move(x, y); });
-  cv.addEventListener('pointerup', e => { const [x, y] = pos(e); ex.l8_mouse_up(x, y, e.button === 2 ? 2 : 1); });
-  cv.addEventListener('pointercancel', e => { const [x, y] = pos(e); ex.l8_mouse_up(x, y, 1); });
+  cv.addEventListener('pointermove', e => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) { const [x, y] = pos(e); ex.l8_mouse_move(x, y); return; }
+    p.x = e.clientX; p.y = e.clientY;
+    if (pinch && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      zoom = Math.max(1, Math.min(4, pinch.zoom * d / Math.max(1, pinch.d)));
+      if (zoom === 1) { tx = 0; ty = 0; } else { tx = pinch.tx + (mx - pinch.mx); ty = pinch.ty + (my - pinch.my); clampPan(); }
+      applyView();
+      return;
+    }
+    if (p.down) { const [x, y] = pos(e); ex.l8_mouse_move(x, y); }
+  });
+  const endPtr = e => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    ptrs.delete(e.pointerId);
+    if (p.down) { const [x, y] = pos(e); ex.l8_mouse_up(x, y, p.btn); }
+    if (ptrs.size < 2) pinch = null;
+  };
+  cv.addEventListener('pointerup', endPtr);
+  cv.addEventListener('pointercancel', endPtr);
   let wheelAcc = 0;
   cv.addEventListener('wheel', e => {
     e.preventDefault();
@@ -181,14 +458,21 @@
   }, { passive: false });
 
   // ---- main loop ----------------------------------------------------------
+  let lastRun = -1;
   function frame(t) {
     ex.l8_frame(t);
     octx.putImageData(fb(), 0, 0);
     ctx.drawImage(off, 0, 0, cv.width, cv.height);
+    const run = ex.l8_running();
+    if (run !== lastRun) {
+      lastRun = run;
+      document.body.classList.toggle('playing', run === 1);
+      if (isTouch) fit();
+    }
     requestAnimationFrame(frame);
   }
   boot.remove();
-  cv.focus();
+  cv.focus({ preventScroll: true });
   requestAnimationFrame(frame);
 })();
 </script>

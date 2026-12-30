@@ -35,6 +35,9 @@ pub fn build() -> Vec<HelpLine> {
     text(&mut v, "  SHIFT+ARROWS SELECT       MOUSE CLICK / DRAG IN THE EDITOR");
     text(&mut v, "  WHEEL SCROLLS THE EDITOR AND THIS MANUAL");
     text(&mut v, "  GAME KEYS: ARROWS = D-PAD, Z OR SPACE = A, X = B, ENTER, SHIFT");
+    text(&mut v, "  TOUCH DEVICES: KB BUTTON OPENS THE SOFT KEYBOARD, RUN/STOP/");
+    text(&mut v, "  CARTS/HELP/SND BUTTONS SIT BELOW THE SCREEN, THE GAMEPAD");
+    text(&mut v, "  APPEARS WHILE A CARTRIDGE RUNS, PINCH TO ZOOM AND PAN");
 
     heading(&mut v, "2. MEMORY MAP (64 KB)");
     text(&mut v, "  $0000-$00FF  ZERO PAGE: VARIABLES AND INDIRECT POINTERS");

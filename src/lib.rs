@@ -106,3 +106,20 @@ pub extern "C" fn l8_paste(len: u32) {
     let text = String::from_utf8_lossy(&a.scratch[..n]).into_owned();
     a.push_paste_text(&text);
 }
+
+/// Toolbar command: 1 run, 2 stop, 3 shelf, 4 manual, 5 toggle sound.
+/// Lets the touch toolbar drive the console without synthetic mouse clicks.
+#[no_mangle]
+pub extern "C" fn l8_cmd(cmd: u32) {
+    app().command(cmd);
+}
+
+/// 1 while a cartridge is running, 0 otherwise (touch gamepad visibility).
+#[no_mangle]
+pub extern "C" fn l8_running() -> u32 {
+    if app().is_running() {
+        1
+    } else {
+        0
+    }
+}

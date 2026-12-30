@@ -868,6 +868,12 @@ impl App {
     }
 
     fn click_button(&mut self, id: u8) {
+        self.command(id as u32);
+    }
+
+    /// Shared entry point for the top-bar buttons and the touch toolbar
+    /// (`l8_cmd`): 1 run, 2 stop, 3 cartridge shelf, 4 field manual, 5 sound.
+    pub fn command(&mut self, id: u32) {
         match id {
             1 => self.run_cart(),
             2 => self.stop_cart(),
@@ -880,6 +886,11 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// True while a cartridge is executing (the touch gamepad shows itself then).
+    pub fn is_running(&self) -> bool {
+        self.run == RunState::Running
     }
 
     pub fn open_carts(&mut self) {

@@ -18,13 +18,23 @@ const imports = {
 const { instance } = await WebAssembly.instantiate(bytes, imports);
 const ex = instance.exports;
 const need = ['memory', 'l8_fb', 'l8_frame', 'l8_mouse_move', 'l8_mouse_down', 'l8_mouse_up',
-  'l8_wheel', 'l8_key', 'l8_char', 'l8_scratch', 'l8_paste'];
+  'l8_wheel', 'l8_key', 'l8_char', 'l8_scratch', 'l8_paste', 'l8_cmd', 'l8_running'];
 for (const n of need) if (!(n in ex)) throw new Error('missing export ' + n);
 
 let t = 0;
 const tick = (n = 1) => { for (let i = 0; i < n; i++) { t += 16.7; ex.l8_frame(t); } };
 
 tick(130); // past the boot animation, HELLO cartridge auto-loads and runs
+
+// touch toolbar path: STOP, RUN, SND, shelf, manual — then close the modal
+if (ex.l8_running() !== 1) throw new Error('HELLO should be running after boot');
+ex.l8_cmd(2); tick(2);
+if (ex.l8_running() !== 0) throw new Error('l8_cmd(2) should stop the CPU');
+ex.l8_cmd(1); tick(2);
+if (ex.l8_running() !== 1) throw new Error('l8_cmd(1) should assemble + run');
+ex.l8_cmd(5); tick(1);
+ex.l8_cmd(4); tick(2); ex.l8_cmd(4); tick(2); // manual open/close
+ex.l8_cmd(3); tick(2); ex.l8_cmd(3); tick(2); // shelf open/close
 
 const fbPtr = ex.l8_fb();
 const px = new Uint32Array(ex.memory.buffer, fbPtr, 768 * 480);
