@@ -1,0 +1,18 @@
+[package]
+name = "lumen8"
+version = "0.1.0"
+edition = "2021"
+description = "LUMEN-8 — an 8-bit fantasy console whose entire IDE runs inside WebAssembly"
+license = "MIT"
+repository = "https://github.com/tiramission/lumen-8"
+
+[lib]
+name = "lumen8"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

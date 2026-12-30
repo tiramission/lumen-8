@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LUMEN-8 · an 8-bit fantasy console in WebAssembly</title>
+<meta name="description" content="LUMEN-8 — a complete 8-bit fantasy console, assembler and IDE written in Rust and compiled to WebAssembly. No framework, no DOM, one canvas.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0e17'/%3E%3Cpath d='M8 3l5 5-5 5-5-5z' fill='%23ffb454'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 700px at 50% 38%, #121829 0%, #070910 70%);
+    color: #8b93a7;
+    font: 12px/1.5 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; padding: 12px; box-sizing: border-box; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+  }
+  #shell {
+    position: relative; line-height: 0; border-radius: 10px; overflow: hidden;
+    box-shadow: 0 0 0 1px #1d2438, 0 24px 70px -12px rgba(0,0,0,.85), 0 0 90px -30px #ffb45433;
+    background: #0b0e17;
+  }
+  #screen { display: block; width: 768px; height: 480px; cursor: default; touch-action: none; }
+  #screen.pix { image-rendering: pixelated; }
+  #boot {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; letter-spacing: .22em; color: #ffb454;
+    font-size: 15px; line-height: 1.4; background: #0b0e17;
+  }
+  #boot small { color: #5c647a; font-size: 11px; letter-spacing: .12em; }
+  footer { letter-spacing: .04em; text-align: center; }
+  footer a { color: #c7cde0; text-decoration: none; border-bottom: 1px dotted #3a4258; }
+  footer a:hover { color: #ffb454; border-color: #ffb454; }
+  footer b { color: #ffb454; font-weight: 600; letter-spacing: .18em; }
+</style>
+</head>
+<body>
+<div id="shell">
+  <canvas id="screen" width="768" height="480" tabindex="0" aria-label="LUMEN-8 fantasy console"></canvas>
+  <div id="boot">LUMEN-8<small>WAKING UP THE MACHINE…</small></div>
+</div>
+<footer>
+  <b>LUMEN-8</b> · Rust → WebAssembly · no framework · one canvas · <a href="https://github.com/tiramission/lumen-8" target="_blank" rel="noopener">source</a>
+</footer>
+<script>
+(async () => {
+  'use strict';
+  const W = 768, H = 480;
+  const cv = document.getElementById('screen');
+  const boot = document.getElementById('boot');
+  const ctx = cv.getContext('2d', { alpha: false });
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  const octx = off.getContext('2d', { alpha: false });
+  const td = new TextDecoder(), te = new TextEncoder();
+
+  // ---- tiny host bridge: audio + clipboard --------------------------------
+  let ac = null, noise = null;
+  function audio() {
+    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+    if (ac.state === 'suspended') ac.resume();
+  }
+  function host_sound(freq, dur, wave, vol) {
+    if (!ac || ac.state !== 'running' || !freq) return;
+    const t = ac.currentTime, d = Math.max(0.03, dur / 1000), g = ac.createGain();
+    const peak = Math.min(15, vol) / 15 * 0.15;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.connect(ac.destination);
+    if (wave === 3) {
+      if (!noise) {
+        noise = ac.createBuffer(1, ac.sampleRate * 0.4, ac.sampleRate);
+        const ch = noise.getChannelData(0);
+        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+      }
+      const s = ac.createBufferSource(); s.buffer = noise; s.loop = true;
+      s.connect(g); s.start(t); s.stop(t + d + 0.02);
+    } else {
+      const o = ac.createOscillator();
+      o.type = ['square', 'sawtooth', 'triangle'][wave] || 'square';
+      o.frequency.setValueAtTime(freq, t);
+      o.connect(g); o.start(t); o.stop(t + d + 0.02);
+    }
+  }
+  function host_copy(ptr, len) {
+    const s = td.decode(new Uint8Array(ex.memory.buffer, ptr, len));
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(() => {});
+  }
+
+  // ---- load the machine ---------------------------------------------------
+  let ex;
+  try {
+    const url = 'lumen8.wasm';
+    let result;
+    if (WebAssembly.instantiateStreaming) {
+      result = await WebAssembly.instantiateStreaming(fetch(url), { env: { host_sound, host_copy } })
+        .catch(() => fetch(url).then(r => r.arrayBuffer()).then(b => WebAssembly.instantiate(b, { env: { host_sound, host_copy } })));
+    } else {
+      const b = await fetch(url).then(r => r.arrayBuffer());
+      result = await WebAssembly.instantiate(b, { env: { host_sound, host_copy } });
+    }
+    ex = result.instance.exports;
+  } catch (e) {
+    boot.innerHTML = 'LUMEN-8<small>FAILED TO LOAD WASM · ' + String(e).slice(0, 60) + '</small>';
+    return;
+  }
+  const fb = () => new ImageData(new Uint8ClampedArray(ex.memory.buffer, ex.l8_fb(), W * H * 4), W, H);
+
+  // ---- display scaling ----------------------------------------------------
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    const availW = window.innerWidth - 24, availH = window.innerHeight - 56;
+    const s = Math.min(availW / W, availH / H);
+    const cssW = Math.max(320, Math.floor(W * s)), cssH = Math.floor(cssW * H / W);
+    cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+    ctx.imageSmoothingEnabled = true;
+    const dev = cssW * dpr / W;
+    cv.classList.toggle('pix', Math.abs(dev - Math.round(dev)) < 0.02 && dev >= 1);
+  }
+  window.addEventListener('resize', fit); fit();
+
+  // ---- input --------------------------------------------------------------
+  const NAMED = { ArrowLeft: 1, ArrowRight: 2, ArrowUp: 3, ArrowDown: 4, Enter: 5, Backspace: 6, Delete: 7,
+    Tab: 8, Escape: 9, Home: 10, End: 11, PageUp: 12, PageDown: 13, F1: 14, F2: 15, F5: 16, F8: 17,
+    ' ': 32, z: 30, x: 31, Shift: 33 };
+  const keyName = e => e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const held = new Set();
+  const modsOf = e => (e.shiftKey ? 1 : 0) | ((e.ctrlKey || e.metaKey) ? 2 : 0);
+  const pos = e => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+  };
+  window.addEventListener('keydown', e => {
+    audio();
+    const mods = modsOf(e), k = keyName(e);
+    if ((e.ctrlKey || e.metaKey) && /^[a-z]$/i.test(e.key)) {
+      if (!'v'.includes(e.key.toLowerCase())) e.preventDefault();
+      ex.l8_key(100 + e.key.toUpperCase().charCodeAt(0), mods, 1);
+      return;
+    }
+    const c = NAMED[k];
+    if (c !== undefined) {
+      e.preventDefault();
+      if (!held.has(c)) { held.add(c); ex.l8_key(c, mods, 1); }
+      // z / x / space double as text keys while typing in the editor
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) ex.l8_char(e.key.codePointAt(0));
+      return;
+    }
+    if (e.key.length === 1) ex.l8_char(e.key.codePointAt(0));
+  });
+  window.addEventListener('keyup', e => {
+    const c = NAMED[keyName(e)];
+    if (c !== undefined) { held.delete(c); ex.l8_key(c, modsOf(e), 0); }
+  });
+  window.addEventListener('blur', () => { for (const c of held) ex.l8_key(c, 0, 0); held.clear(); });
+  window.addEventListener('paste', e => {
+    const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+    if (!text) return;
+    e.preventDefault();
+    const bytes = te.encode(text);
+    new Uint8Array(ex.memory.buffer, ex.l8_scratch(bytes.length), bytes.length).set(bytes);
+    ex.l8_paste(bytes.length);
+  });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerdown', e => {
+    audio(); cv.focus();
+    if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+    const [x, y] = pos(e); ex.l8_mouse_down(x, y, e.button === 2 ? 2 : 1);
+  });
+  cv.addEventListener('pointermove', e => { const [x, y] = pos(e); ex.l8_mouse_move(x, y); });
+  cv.addEventListener('pointerup', e => { const [x, y] = pos(e); ex.l8_mouse_up(x, y, e.button === 2 ? 2 : 1); });
+  cv.addEventListener('pointercancel', e => { const [x, y] = pos(e); ex.l8_mouse_up(x, y, 1); });
+  let wheelAcc = 0;
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    wheelAcc += e.deltaY;
+    if (Math.abs(wheelAcc) >= 40) { ex.l8_wheel(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
+  }, { passive: false });
+
+  // ---- main loop ----------------------------------------------------------
+  function frame(t) {
+    ex.l8_frame(t);
+    octx.putImageData(fb(), 0, 0);
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+    requestAnimationFrame(frame);
+  }
+  boot.remove();
+  cv.focus();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

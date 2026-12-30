@@ -1,0 +1,5 @@
+/target
+/out
+/web/lumen8.wasm
+*.pdb
+.DS_Store
